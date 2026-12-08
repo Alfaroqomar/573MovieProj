@@ -63,6 +63,77 @@ cd frontend && npm install && cd ..
 
 (or `make install`)
 
+## How to run
+
+Do the **Setup** steps above once (dataset, `.env`, install). Then:
+
+### First time: build the data and models
+
+```bash
+source .venv/bin/activate
+make preprocess        # about 1 minute
+make train             # a few minutes; explicit ALS is the slowest part
+make status            # every row should say ready
+```
+
+### Every time: start the app
+
+Use three terminal tabs from the repository root. Tab 1 is only needed for LLM reranking.
+
+**Tab 1: the LLM (Ollama).** The first time, run `ollama pull qwen2.5:7b`. Then:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve
+```
+
+The larger context is required: the 50-movie prompt does not fit Ollama's default 4096 tokens and the
+request fails with HTTP 400. If Ollama is already running, quit it first, then start it with this setting.
+
+**Tab 2: the backend.**
+
+```bash
+source .venv/bin/activate
+make backend           # serves http://127.0.0.1:8000
+```
+
+**Tab 3: the frontend.**
+
+```bash
+make frontend          # open http://localhost:5173
+```
+
+To enable LLM reranking, put this in your untracked `.env` and restart the backend after any change to it:
+
+```env
+LLM_ENABLED=true
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_MODEL=qwen2.5:7b
+LLM_STRUCTURED_OUTPUT=true
+LLM_JSON_MODE=true
+LLM_TEMPERATURE=0
+LLM_TIMEOUT_SECONDS=180
+```
+
+Without the LLM, leave `LLM_ENABLED=false` and skip Tab 1; Popularity, Item-KNN and ALS still work.
+
+### Try it
+
+1. Open **Recommendations** and enter a MovieLens user ID, for example `5`.
+2. Choose **Stage 1 + LLM reranking** and type a request such as `romantic movie`.
+3. Generate. A local 7B model takes about a minute per request. The page shows how the LLM read the
+   request (for example, genre Romance) and ranks the top 10 from a 50-movie shortlist drawn from movies
+   that match the request's genres.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `prompt longer than context length` / HTTP 400 in the backend log | Start Ollama with `OLLAMA_CONTEXT_LENGTH=16384` (Tab 1). |
+| Stage 1 + LLM option is disabled, or “LLM reranking is not configured.” | Set `LLM_ENABLED=true` and the other LLM settings in `.env`, then restart the backend. |
+| “LLM response failed validation” (duplicate or unknown movie IDs) | Use `qwen2.5:7b`. Small models such as `gemma3:4b` often repeat IDs; the app then shows the Stage 1 order and says so. |
+| Timeout | Raise `LLM_TIMEOUT_SECONDS`; the first request after starting Ollama is the slowest. |
+| Empty or “not ready” pages | Run `make status` and follow the command it names, then restart the backend. |
+
 ## Commands
 
 Run from the repository root. Each step is separate, so models are never retrained when the app starts.
@@ -119,11 +190,14 @@ LLM_JSON_MODE=true                          # set false if the provider rejects 
 LLM_STRUCTURED_OUTPUT=false                 # set true for Ollama's candidate-ID schema
 ```
 
-For a local Ollama demo, install Ollama, run `ollama pull gemma3:4b`, and start it with `ollama serve`
-if it is not already running. Set `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=gemma3:4b`,
-`LLM_ENABLED=true`, `LLM_STRUCTURED_OUTPUT=true`, and `LLM_TEMPERATURE=0` in your untracked `.env`.
+For a local Ollama demo, install Ollama, run `ollama pull qwen2.5:7b`, and start it with
+`OLLAMA_CONTEXT_LENGTH=16384 ollama serve` (the default context is too small for a 50-movie prompt). Set
+`LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=qwen2.5:7b`, `LLM_ENABLED=true`,
+`LLM_STRUCTURED_OUTPUT=true`, `LLM_TEMPERATURE=0`, and `LLM_TIMEOUT_SECONDS=180` in your untracked `.env`.
 No API key is needed. The response schema restricts movie IDs to the current shortlist, and the backend
-checks the answer for duplicates and other errors. Use the held-out MovieLens evaluation to measure ranking accuracy.
+checks the answer for duplicates and other errors. The held-out pilot in [LLM_VALIDATION.md](LLM_VALIDATION.md)
+used `gemma3:4b`; in the live app that small model sometimes repeats IDs and fails validation, so `qwen2.5:7b`
+is recommended. Use the held-out MovieLens evaluation to measure ranking accuracy.
 
 For ASU Voyager or a hosted open-weight model, use that service's OpenAI-compatible base URL, key, and model
 name. If the LLM is not configured, the **Stage 1 + LLM Reranking** option is disabled, the UI shows
